@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #belunna-receipt,
+  #belunna-receipt * {
+    visibility: visible;
+  }
+  #belunna-receipt {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+}
