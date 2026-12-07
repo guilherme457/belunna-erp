@@ -46,9 +46,9 @@ export default async function DashboardLayout({
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 flex text-stone-900">
+    <div className="min-h-screen bg-stone-50 flex flex-col lg:flex-row text-stone-900">
       <Sidebar />
-      <main className="flex-1 p-6 lg:p-8 overflow-x-hidden">
+      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-x-hidden">
         <div className="max-w-7xl mx-auto">{children}</div>
       </main>
     </div>
