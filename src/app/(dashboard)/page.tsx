@@ -73,6 +73,7 @@ export default function DashboardPage() {
       setLoading(true);
 
       const now = new Date();
+      const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
       const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
       const startOfToday = new Date(
         now.getFullYear(),
@@ -118,43 +119,43 @@ export default function DashboardPage() {
       for (let i = 6; i >= 0; i--) {
         const d = new Date(now);
         d.setDate(now.getDate() - i);
-        const dayStr = d.toISOString().slice(0, 10);
+        const dayStr = d.toLocaleDateString('en-CA'); // YYYY-MM-DD no fuso local
         const label = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
         const dayTotal = sales
-          .filter((s) => s.created_at.slice(0, 10) === dayStr)
+          .filter((s) => new Date(s.created_at).toLocaleDateString('en-CA') === dayStr)
           .reduce((acc, s) => acc + Number(s.total_amount || 0), 0);
         days.push({ label, total: dayTotal });
       }
       setLast7Days(days);
 
-      // 2. Financeiro do mês (Lucro líquido e contas a pagar)
+      // 2. Financeiro do mês (Resultado líquido e contas a pagar)
       const { data: finData } = await supabase
         .from('financial_transactions')
-        .select('id, description, type, amount, status, due_date, created_at');
+        .select('id, description, type, amount, status, due_date, created_at')
+        .order('due_date', { ascending: true });
 
       const transactions = finData || [];
+
+      const isInMonth = (t: { due_date?: string | null; created_at?: string | null }) => {
+        const refDate = t.due_date || t.created_at || '';
+        return refDate.slice(0, 7) === currentYearMonth;
+      };
+
+      const isIncome = (type?: string | null) => type === 'in' || type === 'income';
+      const isExpense = (type?: string | null) => type === 'out' || type === 'expense';
+
       const paidIn = transactions
-        .filter(
-          (t) =>
-            t.type === 'income' &&
-            t.status === 'paid' &&
-            (t.created_at || '') >= startOfMonth
-        )
+        .filter((t) => isIncome(t.type) && t.status === 'paid' && isInMonth(t))
         .reduce((acc, t) => acc + Number(t.amount || 0), 0);
 
       const paidOut = transactions
-        .filter(
-          (t) =>
-            t.type === 'expense' &&
-            t.status === 'paid' &&
-            (t.created_at || '') >= startOfMonth
-        )
+        .filter((t) => isExpense(t.type) && t.status === 'paid' && isInMonth(t))
         .reduce((acc, t) => acc + Number(t.amount || 0), 0);
 
       setMonthProfit(paidIn - paidOut);
 
       const pending = transactions
-        .filter((t) => t.type === 'expense' && t.status === 'pending')
+        .filter((t) => isExpense(t.type) && t.status === 'pending')
         .slice(0, 4) as PendingExpense[];
       setPendingExpenses(pending);
 
