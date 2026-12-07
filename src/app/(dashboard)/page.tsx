@@ -18,7 +18,7 @@ import {
 
 interface Sale {
   id: string;
-  total_amount: number;
+  total: number;
   payment_method: string;
   created_at: string;
 }
@@ -27,7 +27,7 @@ interface LowStockItem {
   id: string;
   size: string;
   color: string;
-  stock_quantity: number;
+  stock: number;
   products: {
     name: string;
     sku: string;
@@ -78,10 +78,10 @@ export default function DashboardPage() {
       const currentYearMonth = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
       const todayStr = now.toLocaleDateString('en-CA');
 
-      // 1. Vendas do mês (filtro seguro no fuso local)
+      // 1. Vendas do mês (coluna correta: total)
       const { data: salesData } = await supabase
         .from('sales')
-        .select('id, total_amount, payment_method, created_at')
+        .select('id, total, payment_method, created_at')
         .order('created_at', { ascending: false });
 
       const allSales = (salesData as Sale[]) || [];
@@ -91,10 +91,10 @@ export default function DashboardPage() {
         return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
       });
 
-      const totalRev = sales.reduce((acc, s) => acc + Number(s.total_amount || 0), 0);
+      const totalRev = sales.reduce((acc, s) => acc + Number(s.total || 0), 0);
       const todayRev = sales
         .filter((s) => new Date(s.created_at).toLocaleDateString('en-CA') === todayStr)
-        .reduce((acc, s) => acc + Number(s.total_amount || 0), 0);
+        .reduce((acc, s) => acc + Number(s.total || 0), 0);
 
       setMonthRevenue(totalRev);
       setMonthSalesCount(sales.length);
@@ -105,7 +105,7 @@ export default function DashboardPage() {
       const methodMap: Record<string, number> = {};
       sales.forEach((s) => {
         const key = s.payment_method || 'Outros';
-        methodMap[key] = (methodMap[key] || 0) + Number(s.total_amount || 0);
+        methodMap[key] = (methodMap[key] || 0) + Number(s.total || 0);
       });
       const breakdown = Object.entries(methodMap)
         .map(([method, total]) => ({
@@ -125,7 +125,7 @@ export default function DashboardPage() {
         const label = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
         const dayTotal = sales
           .filter((s) => new Date(s.created_at).toLocaleDateString('en-CA') === dayStr)
-          .reduce((acc, s) => acc + Number(s.total_amount || 0), 0);
+          .reduce((acc, s) => acc + Number(s.total || 0), 0);
         days.push({ label, total: dayTotal });
       }
       setLast7Days(days);
@@ -161,17 +161,17 @@ export default function DashboardPage() {
         .slice(0, 4) as PendingExpense[];
       setPendingExpenses(pending);
 
-      // 3. Estoque & Alerta de reposição
+      // 3. Estoque & Alerta de reposição (coluna correta: stock)
       const { data: variantsData } = await supabase
         .from('product_variants')
-        .select('id, size, color, stock_quantity, products(name, sku, sale_price)');
+        .select('id, size, color, stock, products(name, sku, sale_price)');
 
       const variants =
         (variantsData as unknown as Array<{
           id: string;
           size: string;
           color: string;
-          stock_quantity: number;
+          stock: number;
           products: { name: string; sku: string; sale_price: number } | null;
         }>) || [];
 
@@ -180,7 +180,7 @@ export default function DashboardPage() {
       const low: LowStockItem[] = [];
 
       variants.forEach((v) => {
-        const qty = Number(v.stock_quantity || 0);
+        const qty = Number(v.stock || 0);
         const price = Number(v.products?.sale_price || 0);
         pieces += qty;
         retailVal += qty * price;
@@ -189,7 +189,7 @@ export default function DashboardPage() {
             id: v.id,
             size: v.size,
             color: v.color,
-            stock_quantity: qty,
+            stock: qty,
             products: v.products
               ? { name: v.products.name, sku: v.products.sku }
               : null,
@@ -199,7 +199,7 @@ export default function DashboardPage() {
 
       setTotalPieces(pieces);
       setStockRetailValue(retailVal);
-      setLowStock(low.sort((a, b) => a.stock_quantity - b.stock_quantity).slice(0, 5));
+      setLowStock(low.sort((a, b) => a.stock - b.stock).slice(0, 5));
 
       // 4. Top peças mais vendidas
       const { data: itemsData } = await supabase
@@ -456,12 +456,12 @@ export default function DashboardPage() {
                   </div>
                   <span
                     className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                      item.stock_quantity === 0
+                      item.stock === 0
                         ? 'bg-rose-100 text-rose-700'
                         : 'bg-amber-100 text-amber-800'
                     }`}
                   >
-                    {item.stock_quantity === 0 ? 'Esgotado' : `${item.stock_quantity} un.`}
+                    {item.stock === 0 ? 'Esgotado' : `${item.stock} un.`}
                   </span>
                 </div>
               ))}
@@ -498,7 +498,7 @@ export default function DashboardPage() {
                       })}
                     </span>
                     <span className="font-semibold text-stone-900">
-                      {formatBRL(Number(s.total_amount))}
+                      {formatBRL(Number(s.total))}
                     </span>
                   </div>
                 ))}
