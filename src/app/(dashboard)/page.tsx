@@ -73,25 +73,27 @@ export default function DashboardPage() {
       setLoading(true);
 
       const now = new Date();
-      const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-      const startOfToday = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate()
-      ).toISOString();
+      const currentYear = now.getFullYear();
+      const currentMonth = now.getMonth();
+      const currentYearMonth = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+      const todayStr = now.toLocaleDateString('en-CA');
 
-      // 1. Vendas do mês
+      // 1. Vendas do mês (filtro seguro no fuso local)
       const { data: salesData } = await supabase
         .from('sales')
         .select('id, total_amount, payment_method, created_at')
-        .gte('created_at', startOfMonth)
         .order('created_at', { ascending: false });
 
-      const sales = (salesData as Sale[]) || [];
+      const allSales = (salesData as Sale[]) || [];
+      const sales = allSales.filter((s) => {
+        if (!s.created_at) return false;
+        const d = new Date(s.created_at);
+        return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
+      });
+
       const totalRev = sales.reduce((acc, s) => acc + Number(s.total_amount || 0), 0);
       const todayRev = sales
-        .filter((s) => s.created_at >= startOfToday)
+        .filter((s) => new Date(s.created_at).toLocaleDateString('en-CA') === todayStr)
         .reduce((acc, s) => acc + Number(s.total_amount || 0), 0);
 
       setMonthRevenue(totalRev);
