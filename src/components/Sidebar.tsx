@@ -9,6 +9,7 @@ import {
   Shirt,
   ShoppingBag,
   Wallet,
+  Tag,
   LogOut,
   Sparkles,
   Menu,
@@ -19,6 +20,7 @@ const navItems = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/pdv', label: 'Frente de Caixa (PDV)', icon: ShoppingBag },
   { href: '/estoque', label: 'Estoque & Grade', icon: Shirt },
+  { href: '/etiquetas', label: 'Etiquetas', icon: Tag },
   { href: '/financeiro', label: 'Financeiro', icon: Wallet },
 ];
 
@@ -40,7 +42,7 @@ export default function Sidebar() {
 
   const navContent = (
     <>
-      <div>
+      <div className="overflow-y-auto">
         <div className="px-6 py-5 border-b border-stone-100 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-stone-900 text-amber-100 flex items-center justify-center shadow-sm">
@@ -93,7 +95,7 @@ export default function Sidebar() {
         </nav>
       </div>
 
-      <div className="p-3 border-t border-stone-100">
+      <div className="p-3 border-t border-stone-100 shrink-0">
         <button
           type="button"
           onClick={handleLogout}
