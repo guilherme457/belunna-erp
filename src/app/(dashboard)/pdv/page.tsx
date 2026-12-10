@@ -66,6 +66,8 @@ interface ReceiptData {
   change: number;
 }
 
+type ReceiptFormat = '80mm' | '58mm' | 'a4';
+
 export default function PdvPage() {
   const supabase = createClient();
 
@@ -88,6 +90,7 @@ export default function PdvPage() {
   const [movementAmount, setMovementAmount] = useState('');
   const [movementReason, setMovementReason] = useState('');
   const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
+  const [receiptFormat, setReceiptFormat] = useState<ReceiptFormat>('80mm');
 
   useEffect(() => {
     loadInitialData();
@@ -310,38 +313,59 @@ export default function PdvPage() {
   const formatBRL = (val: number) =>
     val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
+  const printWidthMm =
+    receiptFormat === '58mm' ? '52mm' : receiptFormat === '80mm' ? '74mm' : '180mm';
+  const printFontSize = receiptFormat === '58mm' ? '9.5px' : '11.5px';
+
   return (
     <>
       <style jsx global>{`
         @media print {
           @page {
-            margin: 4mm;
+            size: ${receiptFormat === '58mm'
+              ? '58mm auto'
+              : receiptFormat === '80mm'
+              ? '80mm auto'
+              : 'A4 portrait'};
+            margin: ${receiptFormat === 'a4' ? '12mm' : '3mm'};
           }
+          html,
           body {
             background: white !important;
+            margin: 0 !important;
+            padding: 0 !important;
           }
-          body * {
-            visibility: hidden;
+          .pdv-screen-only,
+          .receipt-actions-only {
+            display: none !important;
           }
-          #belunna-receipt,
-          #belunna-receipt * {
-            visibility: visible;
+          .receipt-modal-backdrop {
+            position: static !important;
+            background: transparent !important;
+            padding: 0 !important;
+            display: block !important;
+          }
+          .receipt-modal-card {
+            box-shadow: none !important;
+            border-radius: 0 !important;
+            max-width: none !important;
+            width: 100% !important;
+            padding: 0 !important;
+            margin: 0 !important;
           }
           #belunna-receipt {
-            position: fixed;
-            left: 0;
-            top: 0;
-            width: 80mm;
-            max-width: 100%;
-            background: white !important;
+            width: ${printWidthMm} !important;
+            max-width: 100% !important;
+            margin: 0 auto !important;
             color: black !important;
-            padding: 2mm !important;
-            margin: 0 !important;
+            font-size: ${printFontSize} !important;
+            break-inside: avoid;
+            page-break-inside: avoid;
           }
         }
       `}</style>
 
-      <div className="space-y-6">
+      <div className="pdv-screen-only space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-stone-200 shadow-sm">
           <div className="flex items-center gap-3">
             <div
@@ -685,76 +709,115 @@ export default function PdvPage() {
             </div>
           </div>
         )}
+      </div>
 
-        {receiptData && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl">
-              <div id="belunna-receipt" className="space-y-3 text-stone-900">
-                <div className="text-center space-y-1 border-b border-dashed border-stone-300 pb-3">
-                  <h2 className="text-lg font-bold tracking-[0.2em] uppercase">BELUNNA</h2>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
-                    Comprovante de Venda • Sem Valor Fiscal
-                  </p>
-                  <p className="text-xs text-stone-600">
-                    Comanda #{String(receiptData.id).slice(0, 8)}
-                  </p>
-                  <p className="text-[11px] text-stone-400">{receiptData.date}</p>
-                  {receiptData.customerName && (
-                    <p className="text-xs font-medium text-stone-700 pt-1">
-                      Cliente: {receiptData.customerName}
-                    </p>
-                  )}
-                </div>
+      {receiptData && (
+        <div className="receipt-modal-backdrop fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+          <div className="receipt-modal-card bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl">
+            <div className="receipt-actions-only flex items-center justify-between gap-2 pb-2 border-b border-stone-100">
+              <span className="text-[11px] font-medium text-stone-500">Proporção:</span>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: '80mm', label: '80mm' },
+                    { id: '58mm', label: '58mm' },
+                    { id: 'a4', label: 'A4' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setReceiptFormat(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                      receiptFormat === opt.id
+                        ? 'bg-stone-900 text-white'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                <div className="space-y-2 text-xs border-b border-dashed border-stone-300 pb-3">
-                  {receiptData.items.map((item) => (
-                    <div key={item.variantId} className="flex justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="font-medium leading-tight">
-                          {item.qty}x {item.productName}
-                        </p>
-                        <p className="text-[11px] text-stone-500">
-                          {item.sku} • Tam: {item.size} • Cor: {item.color}
-                        </p>
-                      </div>
-                      <span className="font-semibold shrink-0">
-                        {formatBRL(item.price * item.qty)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="space-y-1 text-xs">
-                  <div className="flex justify-between text-stone-500">
-                    <span>Subtotal</span>
-                    <span>{formatBRL(receiptData.subtotal)}</span>
-                  </div>
-                  {receiptData.discount > 0 && (
-                    <div className="flex justify-between text-emerald-700">
-                      <span>Desconto</span>
-                      <span>- {formatBRL(receiptData.discount)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between text-sm font-bold text-stone-900 pt-1 border-t border-stone-100">
-                    <span>Total ({receiptData.paymentMethod})</span>
-                    <span>{formatBRL(receiptData.total)}</span>
-                  </div>
-                  {receiptData.change > 0 && (
-                    <div className="flex justify-between text-stone-500">
-                      <span>Troco</span>
-                      <span>{formatBRL(receiptData.change)}</span>
-                    </div>
-                  )}
-                </div>
-
-                <p className="text-[11px] text-center text-stone-500 pt-2 border-t border-dashed border-stone-300 leading-relaxed">
-                  Obrigada por escolher a Belunna!
-                  <br />
-                  Trocas em até 7 dias com etiqueta fixada na peça.
+            <div
+              id="belunna-receipt"
+              style={{
+                maxWidth:
+                  receiptFormat === '58mm'
+                    ? '220px'
+                    : receiptFormat === '80mm'
+                    ? '295px'
+                    : '100%',
+              }}
+              className="mx-auto space-y-3 text-stone-900"
+            >
+              <div className="text-center space-y-1 border-b border-dashed border-stone-300 pb-3">
+                <h2 className="text-lg font-bold tracking-[0.2em] uppercase">BELUNNA</h2>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                  Comprovante de Venda • Sem Valor Fiscal
                 </p>
+                <p className="text-xs text-stone-600">
+                  Comanda #{String(receiptData.id).slice(0, 8)}
+                </p>
+                <p className="text-[11px] text-stone-400">{receiptData.date}</p>
+                {receiptData.customerName && (
+                  <p className="text-xs font-medium text-stone-700 pt-1">
+                    Cliente: {receiptData.customerName}
+                  </p>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="space-y-2 text-xs border-b border-dashed border-stone-300 pb-3">
+                {receiptData.items.map((item) => (
+                  <div key={item.variantId} className="flex justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-medium leading-tight">
+                        {item.qty}x {item.productName}
+                      </p>
+                      <p className="text-[11px] text-stone-500">
+                        {item.sku} • Tam: {item.size} • Cor: {item.color}
+                      </p>
+                    </div>
+                    <span className="font-semibold shrink-0">
+                      {formatBRL(item.price * item.qty)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-1 text-xs">
+                <div className="flex justify-between text-stone-500">
+                  <span>Subtotal</span>
+                  <span>{formatBRL(receiptData.subtotal)}</span>
+                </div>
+                {receiptData.discount > 0 && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span>Desconto</span>
+                    <span>- {formatBRL(receiptData.discount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-sm font-bold text-stone-900 pt-1 border-t border-stone-100">
+                  <span>Total ({receiptData.paymentMethod})</span>
+                  <span>{formatBRL(receiptData.total)}</span>
+                </div>
+                {receiptData.change > 0 && (
+                  <div className="flex justify-between text-stone-500">
+                    <span>Troco</span>
+                    <span>{formatBRL(receiptData.change)}</span>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-[11px] text-center text-stone-500 pt-2 border-t border-dashed border-stone-300 leading-relaxed">
+                Obrigada por escolher a Belunna!
+                <br />
+                Trocas em até 7 dias com etiqueta fixada na peça.
+              </p>
+            </div>
+
+            <div className="receipt-actions-only space-y-2 pt-1">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -780,8 +843,8 @@ export default function PdvPage() {
               </button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </>
   );
 }
