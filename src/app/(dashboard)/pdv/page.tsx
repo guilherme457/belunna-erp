@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Printer,
   X,
+  MessageCircle,
 } from 'lucide-react';
 
 interface Variant {
@@ -44,15 +45,38 @@ interface CartItem {
   maxStock: number;
 }
 
+interface CashRegister {
+  id: string;
+  status: string;
+  opening_balance: number;
+  current_balance: number;
+}
+
+interface ReceiptData {
+  id: string;
+  date: string;
+  customerName: string;
+  customerPhone: string;
+  items: CartItem[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  paymentMethod: string;
+  received: number;
+  change: number;
+}
+
 export default function PdvPage() {
   const supabase = createClient();
 
   const [products, setProducts] = useState<Product[]>([]);
-  const [register, setRegister] = useState<any>(null);
+  const [register, setRegister] = useState<CashRegister | null>(null);
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
   const [discountType, setDiscountType] = useState<'R$' | '%'>('R$');
   const [discountValue, setDiscountValue] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState('PIX');
@@ -63,10 +87,11 @@ export default function PdvPage() {
   const [movementType, setMovementType] = useState<'sangria' | 'suprimento'>('sangria');
   const [movementAmount, setMovementAmount] = useState('');
   const [movementReason, setMovementReason] = useState('');
-  const [receiptData, setReceiptData] = useState<any>(null);
+  const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
     loadInitialData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function loadInitialData() {
@@ -74,8 +99,8 @@ export default function PdvPage() {
       supabase.from('products').select('*, product_variants(*)').order('name'),
       supabase.from('cash_registers').select('*').eq('status', 'open').maybeSingle(),
     ]);
-    if (prods) setProducts(prods);
-    setRegister(reg);
+    if (prods) setProducts(prods as Product[]);
+    setRegister((reg as CashRegister | null) ?? null);
   }
 
   async function handleOpenRegister() {
@@ -86,7 +111,7 @@ export default function PdvPage() {
       .select()
       .single();
 
-    if (!error && data) setRegister(data);
+    if (!error && data) setRegister(data as CashRegister);
   }
 
   async function handleCloseRegister() {
@@ -127,7 +152,7 @@ export default function PdvPage() {
         due_date: new Date().toISOString().slice(0, 10),
       });
 
-      setRegister(updatedReg);
+      setRegister(updatedReg as CashRegister);
       setMovementAmount('');
       setMovementReason('');
     }
@@ -178,7 +203,9 @@ export default function PdvPage() {
   const subtotal = cart.reduce((acc, item) => acc + item.price * item.qty, 0);
   const rawDisc = parseFloat(discountValue) || 0;
   const discountAmount =
-    discountType === '%' ? Math.min(subtotal, (subtotal * rawDisc) / 100) : Math.min(subtotal, rawDisc);
+    discountType === '%'
+      ? Math.min(subtotal, (subtotal * rawDisc) / 100)
+      : Math.min(subtotal, rawDisc);
   const total = Math.max(0, subtotal - discountAmount);
   const receivedNum = parseFloat(amountReceived) || 0;
   const changeAmount = paymentMethod === 'Dinheiro' ? Math.max(0, receivedNum - total) : 0;
@@ -217,8 +244,10 @@ export default function PdvPage() {
     }
 
     setReceiptData({
-      id: saleId,
+      id: String(saleId || Date.now()),
       date: new Date().toLocaleString('pt-BR'),
+      customerName: customerName.trim(),
+      customerPhone: customerPhone.trim(),
       items: [...cart],
       subtotal,
       discount: discountAmount,
@@ -229,9 +258,47 @@ export default function PdvPage() {
     });
 
     setCart([]);
+    setCustomerName('');
+    setCustomerPhone('');
     setDiscountValue('');
     setAmountReceived('');
     loadInitialData();
+  }
+
+  function handleSendWhatsApp(data: ReceiptData) {
+    const lines = [
+      '*BELUNNA — COMPROVANTE DE VENDA*',
+      '_Documento não fiscal_',
+      `Pedido: *#${String(data.id).slice(0, 8)}*`,
+      `Data: ${data.date}`,
+      ...(data.customerName ? [`Cliente: ${data.customerName}`] : []),
+      '',
+      '*Itens:*',
+      ...data.items.map(
+        (item) =>
+          `• ${item.qty}x ${item.productName} (${item.size}/${item.color}) — ${formatBRL(
+            item.price * item.qty
+          )}`
+      ),
+      '',
+      ...(data.discount > 0
+        ? [`Subtotal: ${formatBRL(data.subtotal)}`, `Desconto: -${formatBRL(data.discount)}`]
+        : []),
+      `*Total: ${formatBRL(data.total)}* (${data.paymentMethod})`,
+      ...(data.change > 0 ? [`Troco: ${formatBRL(data.change)}`] : []),
+      '',
+      'Obrigada por escolher a Belunna! Trocas em até 7 dias com etiqueta fixada.',
+    ];
+
+    const digits = data.customerPhone.replace(/\D/g, '');
+    const phoneWithCountry =
+      digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+    const encodedText = encodeURIComponent(lines.join('\n'));
+    const url = phoneWithCountry
+      ? `https://wa.me/${phoneWithCountry}?text=${encodedText}`
+      : `https://wa.me/?text=${encodedText}`;
+
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 
   const filteredProducts = products.filter(
@@ -244,363 +311,477 @@ export default function PdvPage() {
     val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-stone-200 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className={`p-2.5 rounded-xl ${register ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
-            {register ? <Unlock className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+    <>
+      <style jsx global>{`
+        @media print {
+          @page {
+            margin: 4mm;
+          }
+          body {
+            background: white !important;
+          }
+          body * {
+            visibility: hidden;
+          }
+          #belunna-receipt,
+          #belunna-receipt * {
+            visibility: visible;
+          }
+          #belunna-receipt {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 80mm;
+            max-width: 100%;
+            background: white !important;
+            color: black !important;
+            padding: 2mm !important;
+            margin: 0 !important;
+          }
+        }
+      `}</style>
+
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-stone-200 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div
+              className={`p-2.5 rounded-xl ${
+                register ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+              }`}
+            >
+              {register ? <Unlock className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold text-stone-900">Frente de Caixa — Belunna</h1>
+              <p className="text-xs text-stone-500">
+                {register
+                  ? `Caixa Aberto • Saldo em Gaveta/Turno: ${formatBRL(
+                      Number(register.current_balance)
+                    )}`
+                  : 'Caixa Fechado • Abra o turno para iniciar as vendas'}
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg font-semibold text-stone-900">Frente de Caixa — Belunna</h1>
-            <p className="text-xs text-stone-500">
-              {register
-                ? `Caixa Aberto • Saldo em Gaveta/Turno: ${formatBRL(Number(register.current_balance))}`
-                : 'Caixa Fechado • Abra o turno para iniciar as vendas'}
-            </p>
-          </div>
+
+          {!register ? (
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                step="0.01"
+                value={openingInput}
+                onChange={(e) => setOpeningInput(e.target.value)}
+                placeholder="Fundo de troco"
+                className="w-32 px-3 py-2 text-sm border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
+              />
+              <button
+                onClick={handleOpenRegister}
+                className="px-4 py-2 bg-stone-900 text-white text-sm font-medium rounded-xl hover:bg-stone-800 transition"
+              >
+                Abrir Caixa
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={handleCloseRegister}
+              className="px-4 py-2 border border-rose-200 text-rose-700 bg-rose-50/50 text-sm font-medium rounded-xl hover:bg-rose-100 transition"
+            >
+              Fechar Caixa
+            </button>
+          )}
         </div>
 
-        {!register ? (
-          <div className="flex items-center gap-2">
+        {register && (
+          <form
+            onSubmit={handleCashMovement}
+            className="flex flex-wrap items-center gap-2 bg-white px-4 py-3 rounded-2xl border border-stone-200 text-xs"
+          >
+            <span className="font-semibold text-stone-700 mr-1">Movimentação:</span>
+            <select
+              value={movementType}
+              onChange={(e) => setMovementType(e.target.value as 'sangria' | 'suprimento')}
+              className="px-3 py-1.5 border border-stone-300 rounded-xl bg-stone-50"
+            >
+              <option value="sangria">Sangria (Retirada)</option>
+              <option value="suprimento">Suprimento (Entrada)</option>
+            </select>
             <input
               type="number"
               step="0.01"
-              value={openingInput}
-              onChange={(e) => setOpeningInput(e.target.value)}
-              placeholder="Fundo de troco"
-              className="w-32 px-3 py-2 text-sm border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
+              min="0.01"
+              required
+              value={movementAmount}
+              onChange={(e) => setMovementAmount(e.target.value)}
+              placeholder="Valor R$"
+              className="w-28 px-3 py-1.5 border border-stone-300 rounded-xl"
             />
-            <button
-              onClick={handleOpenRegister}
-              className="px-4 py-2 bg-stone-900 text-white text-sm font-medium rounded-xl hover:bg-stone-800 transition"
-            >
-              Abrir Caixa
-            </button>
-          </div>
-        ) : (
-          <button
-            onClick={handleCloseRegister}
-            className="px-4 py-2 border border-rose-200 text-rose-700 bg-rose-50/50 text-sm font-medium rounded-xl hover:bg-rose-100 transition"
-          >
-            Fechar Caixa
-          </button>
-        )}
-      </div>
-
-      {register && (
-        <form
-          onSubmit={handleCashMovement}
-          className="flex flex-wrap items-center gap-2 bg-white px-4 py-3 rounded-2xl border border-stone-200 text-xs"
-        >
-          <span className="font-semibold text-stone-700 mr-1">Movimentação:</span>
-          <select
-            value={movementType}
-            onChange={(e) => setMovementType(e.target.value as 'sangria' | 'suprimento')}
-            className="px-3 py-1.5 border border-stone-300 rounded-xl bg-stone-50"
-          >
-            <option value="sangria">Sangria (Retirada)</option>
-            <option value="suprimento">Suprimento (Entrada)</option>
-          </select>
-          <input
-            type="number"
-            step="0.01"
-            min="0.01"
-            required
-            value={movementAmount}
-            onChange={(e) => setMovementAmount(e.target.value)}
-            placeholder="Valor R$"
-            className="w-28 px-3 py-1.5 border border-stone-300 rounded-xl"
-          />
-          <input
-            type="text"
-            value={movementReason}
-            onChange={(e) => setMovementReason(e.target.value)}
-            placeholder="Motivo (opcional)"
-            className="flex-1 min-w-[160px] px-3 py-1.5 border border-stone-300 rounded-xl"
-          />
-          <button
-            type="submit"
-            className="px-3.5 py-1.5 bg-stone-900 text-white font-medium rounded-xl hover:bg-stone-800 transition"
-          >
-            Registrar
-          </button>
-        </form>
-      )}
-
-      <div className={`grid grid-cols-1 lg:grid-cols-12 gap-6 ${!register ? 'opacity-50 pointer-events-none' : ''}`}>
-        <div className="lg:col-span-7 space-y-4">
-          <div className="relative">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
             <input
               type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar peça por nome ou código SKU..."
-              className="w-full pl-10 pr-4 py-2.5 bg-white border border-stone-200 rounded-xl text-sm focus:outline-none focus:border-stone-900"
+              value={movementReason}
+              onChange={(e) => setMovementReason(e.target.value)}
+              placeholder="Motivo (opcional)"
+              className="flex-1 min-w-[160px] px-3 py-1.5 border border-stone-300 rounded-xl"
             />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[65vh] overflow-y-auto pr-1">
-            {filteredProducts.map((product) => {
-              const totalStock = product.product_variants.reduce((s, v) => s + v.stock, 0);
-              return (
-                <button
-                  key={product.id}
-                  onClick={() => setSelectedProduct(product)}
-                  disabled={totalStock === 0}
-                  className="text-left p-4 bg-white border border-stone-200 rounded-2xl hover:border-stone-900 transition disabled:opacity-40 flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between text-xs text-stone-400 mb-1">
-                      <span>{product.sku}</span>
-                      <span>{product.category}</span>
-                    </div>
-                    <h3 className="font-medium text-stone-900 line-clamp-1">{product.name}</h3>
-                  </div>
-                  <div className="mt-4 flex items-center justify-between">
-                    <span className="text-base font-semibold text-stone-900">
-                      {formatBRL(Number(product.sale_price))}
-                    </span>
-                    <span className={`text-xs px-2 py-0.5 rounded-full ${totalStock > 0 ? 'bg-stone-100 text-stone-700' : 'bg-rose-100 text-rose-700'}`}>
-                      {totalStock} un.
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-5 flex flex-col justify-between shadow-sm">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-              <div className="flex items-center gap-2 font-semibold text-stone-900">
-                <ShoppingBag className="w-4 h-4" />
-                <span>Sacola de Venda</span>
-              </div>
-              <span className="text-xs text-stone-500">{cart.reduce((s, i) => s + i.qty, 0)} peça(s)</span>
-            </div>
-
-            <div className="divide-y divide-stone-100 max-h-64 overflow-y-auto my-2">
-              {cart.length === 0 ? (
-                <p className="text-sm text-stone-400 text-center py-10">
-                  Selecione uma peça ao lado para adicionar à sacola.
-                </p>
-              ) : (
-                cart.map((item) => (
-                  <div key={item.variantId} className="py-3 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-stone-900 truncate">{item.productName}</p>
-                      <p className="text-xs text-stone-500">
-                        Tam: {item.size} • Cor: {item.color} • {formatBRL(item.price)}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button onClick={() => updateQty(item.variantId, -1)} className="p-1 rounded-lg bg-stone-100 hover:bg-stone-200">
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="text-xs font-semibold w-5 text-center">{item.qty}</span>
-                      <button onClick={() => updateQty(item.variantId, 1)} className="p-1 rounded-lg bg-stone-100 hover:bg-stone-200">
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      <button onClick={() => updateQty(item.variantId, -item.qty)} className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg ml-1">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div className="pt-4 border-t border-stone-200 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-stone-600">Desconto</span>
-              <div className="flex items-center gap-1">
-                <select
-                  value={discountType}
-                  onChange={(e) => setDiscountType(e.target.value as 'R$' | '%')}
-                  className="text-xs border border-stone-300 rounded-lg px-2 py-1.5 bg-stone-50"
-                >
-                  <option value="R$">R$</option>
-                  <option value="%">%</option>
-                </select>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={discountValue}
-                  onChange={(e) => setDiscountValue(e.target.value)}
-                  placeholder="0,00"
-                  className="w-24 text-right text-xs border border-stone-300 rounded-lg px-2.5 py-1.5"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-4 gap-1.5">
-              {['PIX', 'Crédito', 'Débito', 'Dinheiro'].map((method) => (
-                <button
-                  key={method}
-                  type="button"
-                  onClick={() => setPaymentMethod(method)}
-                  className={`py-2 text-xs font-medium rounded-xl border transition ${
-                    paymentMethod === method
-                      ? 'bg-stone-900 text-white border-stone-900'
-                      : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
-                  }`}
-                >
-                  {method}
-                </button>
-              ))}
-            </div>
-
-            {paymentMethod === 'Dinheiro' && (
-              <div className="flex items-center justify-between bg-stone-50 p-2.5 rounded-xl text-xs">
-                <span className="text-stone-600">Valor Recebido (R$):</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={amountReceived}
-                  onChange={(e) => setAmountReceived(e.target.value)}
-                  placeholder={total.toFixed(2)}
-                  className="w-28 text-right border border-stone-300 rounded-lg px-2 py-1 bg-white"
-                />
-              </div>
-            )}
-
-            <div className="space-y-1 text-sm pt-1">
-              <div className="flex justify-between text-stone-500 text-xs">
-                <span>Subtotal</span>
-                <span>{formatBRL(subtotal)}</span>
-              </div>
-              {discountAmount > 0 && (
-                <div className="flex justify-between text-emerald-600 text-xs">
-                  <span>Desconto</span>
-                  <span>- {formatBRL(discountAmount)}</span>
-                </div>
-              )}
-              {paymentMethod === 'Dinheiro' && receivedNum > 0 && (
-                <div className="flex justify-between text-stone-600 text-xs">
-                  <span>Troco</span>
-                  <span>{formatBRL(changeAmount)}</span>
-                </div>
-              )}
-              <div className="flex justify-between text-lg font-bold text-stone-900 pt-1">
-                <span>Total</span>
-                <span>{formatBRL(total)}</span>
-              </div>
-            </div>
-
             <button
-              onClick={handleFinishSale}
-              disabled={cart.length === 0 || loading}
-              className="w-full py-3 bg-stone-900 text-white font-medium text-sm rounded-xl hover:bg-stone-800 transition disabled:opacity-40 flex items-center justify-center gap-2"
+              type="submit"
+              className="px-3.5 py-1.5 bg-stone-900 text-white font-medium rounded-xl hover:bg-stone-800 transition"
             >
-              <CheckCircle2 className="w-4 h-4" />
-              {loading ? 'Registrando...' : 'Concluir Venda'}
+              Registrar
             </button>
+          </form>
+        )}
+
+        <div
+          className={`grid grid-cols-1 lg:grid-cols-12 gap-6 ${
+            !register ? 'opacity-50 pointer-events-none' : ''
+          }`}
+        >
+          <div className="lg:col-span-7 space-y-4">
+            <div className="relative">
+              <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar peça por nome ou código SKU..."
+                className="w-full pl-10 pr-4 py-2.5 bg-white border border-stone-200 rounded-xl text-sm focus:outline-none focus:border-stone-900"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[65vh] overflow-y-auto pr-1">
+              {filteredProducts.map((product) => {
+                const totalStock = product.product_variants.reduce((s, v) => s + v.stock, 0);
+                return (
+                  <button
+                    key={product.id}
+                    onClick={() => setSelectedProduct(product)}
+                    disabled={totalStock === 0}
+                    className="text-left p-4 bg-white border border-stone-200 rounded-2xl hover:border-stone-900 transition disabled:opacity-40 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between text-xs text-stone-400 mb-1">
+                        <span>{product.sku}</span>
+                        <span>{product.category}</span>
+                      </div>
+                      <h3 className="font-medium text-stone-900 line-clamp-1">{product.name}</h3>
+                    </div>
+                    <div className="mt-4 flex items-center justify-between">
+                      <span className="text-base font-semibold text-stone-900">
+                        {formatBRL(Number(product.sale_price))}
+                      </span>
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full ${
+                          totalStock > 0
+                            ? 'bg-stone-100 text-stone-700'
+                            : 'bg-rose-100 text-rose-700'
+                        }`}
+                      >
+                        {totalStock} un.
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      </div>
 
-      {selectedProduct && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="font-semibold text-stone-900">{selectedProduct.name}</h3>
-                <p className="text-xs text-stone-500">Selecione o tamanho e a cor disponível</p>
-              </div>
-              <button onClick={() => setSelectedProduct(null)} className="p-1 text-stone-400 hover:text-stone-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {selectedProduct.product_variants.map((variant) => (
-                <button
-                  key={variant.id}
-                  disabled={variant.stock <= 0}
-                  onClick={() => addToCart(selectedProduct, variant)}
-                  className="p-3 border border-stone-200 rounded-xl text-left hover:border-stone-900 disabled:opacity-40 transition"
-                >
-                  <div className="font-semibold text-sm text-stone-900">
-                    {variant.size} — {variant.color}
-                  </div>
-                  <div className="text-xs text-stone-500 mt-0.5">
-                    {variant.stock > 0 ? `${variant.stock} disponíveis` : 'Esgotado'}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {receiptData && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4">
-            <div id="belunna-receipt" className="text-center space-y-2 border-b border-dashed border-stone-300 pb-4">
-              <h2 className="text-lg font-bold tracking-widest uppercase text-stone-900">BELUNNA</h2>
-              <p className="text-xs text-stone-500">Comprovante de Venda • #{String(receiptData.id).slice(0, 8)}</p>
-              <p className="text-[11px] text-stone-400">{receiptData.date}</p>
-            </div>
-
-            <div className="space-y-2 text-xs border-b border-dashed border-stone-300 pb-4">
-              {receiptData.items.map((item: CartItem) => (
-                <div key={item.variantId} className="flex justify-between">
-                  <span>
-                    {item.qty}x {item.productName} ({item.size}/{item.color})
-                  </span>
-                  <span className="font-medium">{formatBRL(item.price * item.qty)}</span>
+          <div className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-5 flex flex-col justify-between shadow-sm">
+            <div>
+              <div className="flex items-center justify-between pb-3 border-b border-stone-100">
+                <div className="flex items-center gap-2 font-semibold text-stone-900">
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>Sacola de Venda</span>
                 </div>
-              ))}
+                <span className="text-xs text-stone-500">
+                  {cart.reduce((s, i) => s + i.qty, 0)} peça(s)
+                </span>
+              </div>
+
+              <div className="divide-y divide-stone-100 max-h-64 overflow-y-auto my-2">
+                {cart.length === 0 ? (
+                  <p className="text-sm text-stone-400 text-center py-10">
+                    Selecione uma peça ao lado para adicionar à sacola.
+                  </p>
+                ) : (
+                  cart.map((item) => (
+                    <div
+                      key={item.variantId}
+                      className="py-3 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-stone-900 truncate">
+                          {item.productName}
+                        </p>
+                        <p className="text-xs text-stone-500">
+                          Tam: {item.size} • Cor: {item.color} • {formatBRL(item.price)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => updateQty(item.variantId, -1)}
+                          className="p-1 rounded-lg bg-stone-100 hover:bg-stone-200"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="text-xs font-semibold w-5 text-center">{item.qty}</span>
+                        <button
+                          onClick={() => updateQty(item.variantId, 1)}
+                          className="p-1 rounded-lg bg-stone-100 hover:bg-stone-200"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => updateQty(item.variantId, -item.qty)}
+                          className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg ml-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
 
-            <div className="space-y-1 text-xs">
-              <div className="flex justify-between text-stone-500">
-                <span>Subtotal</span>
-                <span>{formatBRL(receiptData.subtotal)}</span>
+            <div className="pt-4 border-t border-stone-200 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Nome do cliente (comanda)"
+                  className="text-xs border border-stone-300 rounded-xl px-3 py-2 bg-stone-50/60 focus:outline-none focus:border-stone-900"
+                />
+                <input
+                  type="tel"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="WhatsApp (ex: 65999999999)"
+                  className="text-xs border border-stone-300 rounded-xl px-3 py-2 bg-stone-50/60 focus:outline-none focus:border-stone-900"
+                />
               </div>
-              {receiptData.discount > 0 && (
-                <div className="flex justify-between text-emerald-600">
-                  <span>Desconto</span>
-                  <span>- {formatBRL(receiptData.discount)}</span>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-stone-600">Desconto</span>
+                <div className="flex items-center gap-1">
+                  <select
+                    value={discountType}
+                    onChange={(e) => setDiscountType(e.target.value as 'R$' | '%')}
+                    className="text-xs border border-stone-300 rounded-lg px-2 py-1.5 bg-stone-50"
+                  >
+                    <option value="R$">R$</option>
+                    <option value="%">%</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={discountValue}
+                    onChange={(e) => setDiscountValue(e.target.value)}
+                    placeholder="0,00"
+                    className="w-24 text-right text-xs border border-stone-300 rounded-lg px-2.5 py-1.5"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {['PIX', 'Crédito', 'Débito', 'Dinheiro'].map((method) => (
+                  <button
+                    key={method}
+                    type="button"
+                    onClick={() => setPaymentMethod(method)}
+                    className={`py-2 text-xs font-medium rounded-xl border transition ${
+                      paymentMethod === method
+                        ? 'bg-stone-900 text-white border-stone-900'
+                        : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                    }`}
+                  >
+                    {method}
+                  </button>
+                ))}
+              </div>
+
+              {paymentMethod === 'Dinheiro' && (
+                <div className="flex items-center justify-between bg-stone-50 p-2.5 rounded-xl text-xs">
+                  <span className="text-stone-600">Valor Recebido (R$):</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={amountReceived}
+                    onChange={(e) => setAmountReceived(e.target.value)}
+                    placeholder={total.toFixed(2)}
+                    className="w-28 text-right border border-stone-300 rounded-lg px-2 py-1 bg-white"
+                  />
                 </div>
               )}
-              <div className="flex justify-between text-sm font-bold text-stone-900 pt-1">
-                <span>Total Pago ({receiptData.paymentMethod})</span>
-                <span>{formatBRL(receiptData.total)}</span>
-              </div>
-              {receiptData.change > 0 && (
-                <div className="flex justify-between text-stone-500">
-                  <span>Troco</span>
-                  <span>{formatBRL(receiptData.change)}</span>
+
+              <div className="space-y-1 text-sm pt-1">
+                <div className="flex justify-between text-stone-500 text-xs">
+                  <span>Subtotal</span>
+                  <span>{formatBRL(subtotal)}</span>
                 </div>
-              )}
-            </div>
+                {discountAmount > 0 && (
+                  <div className="flex justify-between text-emerald-600 text-xs">
+                    <span>Desconto</span>
+                    <span>- {formatBRL(discountAmount)}</span>
+                  </div>
+                )}
+                {paymentMethod === 'Dinheiro' && receivedNum > 0 && (
+                  <div className="flex justify-between text-stone-600 text-xs">
+                    <span>Troco</span>
+                    <span>{formatBRL(changeAmount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-lg font-bold text-stone-900 pt-1">
+                  <span>Total</span>
+                  <span>{formatBRL(total)}</span>
+                </div>
+              </div>
 
-            <p className="text-[11px] text-center text-stone-400 pt-1">
-              Obrigada por escolher a Belunna! Trocas em até 7 dias com etiqueta fixada.
-            </p>
-
-            <div className="flex gap-2 pt-2">
               <button
-                onClick={() => window.print()}
-                className="flex-1 py-2.5 border border-stone-300 text-stone-800 rounded-xl text-xs font-medium hover:bg-stone-50 flex items-center justify-center gap-1.5"
+                onClick={handleFinishSale}
+                disabled={cart.length === 0 || loading}
+                className="w-full py-3 bg-stone-900 text-white font-medium text-sm rounded-xl hover:bg-stone-800 transition disabled:opacity-40 flex items-center justify-center gap-2"
               >
-                <Printer className="w-4 h-4" /> Imprimir
+                <CheckCircle2 className="w-4 h-4" />
+                {loading ? 'Registrando...' : 'Concluir Venda'}
               </button>
+            </div>
+          </div>
+        </div>
+
+        {selectedProduct && (
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-semibold text-stone-900">{selectedProduct.name}</h3>
+                  <p className="text-xs text-stone-500">Selecione o tamanho e a cor disponível</p>
+                </div>
+                <button
+                  onClick={() => setSelectedProduct(null)}
+                  className="p-1 text-stone-400 hover:text-stone-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {selectedProduct.product_variants.map((variant) => (
+                  <button
+                    key={variant.id}
+                    disabled={variant.stock <= 0}
+                    onClick={() => addToCart(selectedProduct, variant)}
+                    className="p-3 border border-stone-200 rounded-xl text-left hover:border-stone-900 disabled:opacity-40 transition"
+                  >
+                    <div className="font-semibold text-sm text-stone-900">
+                      {variant.size} — {variant.color}
+                    </div>
+                    <div className="text-xs text-stone-500 mt-0.5">
+                      {variant.stock > 0 ? `${variant.stock} disponíveis` : 'Esgotado'}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {receiptData && (
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl">
+              <div id="belunna-receipt" className="space-y-3 text-stone-900">
+                <div className="text-center space-y-1 border-b border-dashed border-stone-300 pb-3">
+                  <h2 className="text-lg font-bold tracking-[0.2em] uppercase">BELUNNA</h2>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                    Comprovante de Venda • Sem Valor Fiscal
+                  </p>
+                  <p className="text-xs text-stone-600">
+                    Comanda #{String(receiptData.id).slice(0, 8)}
+                  </p>
+                  <p className="text-[11px] text-stone-400">{receiptData.date}</p>
+                  {receiptData.customerName && (
+                    <p className="text-xs font-medium text-stone-700 pt-1">
+                      Cliente: {receiptData.customerName}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2 text-xs border-b border-dashed border-stone-300 pb-3">
+                  {receiptData.items.map((item) => (
+                    <div key={item.variantId} className="flex justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-medium leading-tight">
+                          {item.qty}x {item.productName}
+                        </p>
+                        <p className="text-[11px] text-stone-500">
+                          {item.sku} • Tam: {item.size} • Cor: {item.color}
+                        </p>
+                      </div>
+                      <span className="font-semibold shrink-0">
+                        {formatBRL(item.price * item.qty)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-1 text-xs">
+                  <div className="flex justify-between text-stone-500">
+                    <span>Subtotal</span>
+                    <span>{formatBRL(receiptData.subtotal)}</span>
+                  </div>
+                  {receiptData.discount > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Desconto</span>
+                      <span>- {formatBRL(receiptData.discount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-sm font-bold text-stone-900 pt-1 border-t border-stone-100">
+                    <span>Total ({receiptData.paymentMethod})</span>
+                    <span>{formatBRL(receiptData.total)}</span>
+                  </div>
+                  {receiptData.change > 0 && (
+                    <div className="flex justify-between text-stone-500">
+                      <span>Troco</span>
+                      <span>{formatBRL(receiptData.change)}</span>
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-center text-stone-500 pt-2 border-t border-dashed border-stone-300 leading-relaxed">
+                  Obrigada por escolher a Belunna!
+                  <br />
+                  Trocas em até 7 dias com etiqueta fixada na peça.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="py-2.5 px-3 border border-stone-300 text-stone-800 rounded-xl text-xs font-medium hover:bg-stone-50 flex items-center justify-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" /> Imprimir
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSendWhatsApp(receiptData)}
+                  className="py-2.5 px-3 bg-emerald-600 text-white rounded-xl text-xs font-medium hover:bg-emerald-700 flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" /> WhatsApp
+                </button>
+              </div>
+
               <button
+                type="button"
                 onClick={() => setReceiptData(null)}
-                className="flex-1 py-2.5 bg-stone-900 text-white rounded-xl text-xs font-medium hover:bg-stone-800"
+                className="w-full py-2.5 bg-stone-900 text-white rounded-xl text-xs font-medium hover:bg-stone-800"
               >
                 Nova Venda
               </button>
             </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </>
   );
 }
