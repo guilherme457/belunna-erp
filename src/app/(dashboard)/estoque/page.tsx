@@ -39,9 +39,11 @@ const CATEGORIES = [
   'Vestidos',
   'Blusas & Camisas',
   'Calças & Shorts',
+  'Saias',
   'Conjuntos',
   'Moda Praia',
   'Acessórios',
+  'Perfumaria',
 ];
 
 export default function EstoquePage() {
