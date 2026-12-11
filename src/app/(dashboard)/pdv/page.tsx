@@ -14,6 +14,8 @@ import {
   Printer,
   X,
   MessageCircle,
+  RotateCcw,
+  History,
 } from 'lucide-react';
 
 interface Variant {
@@ -52,6 +54,13 @@ interface CashRegister {
   current_balance: number;
 }
 
+interface RecentSale {
+  id: string;
+  created_at: string;
+  total: number;
+  payment_method: string;
+}
+
 interface ReceiptData {
   id: string;
   date: string;
@@ -73,6 +82,10 @@ export default function PdvPage() {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [register, setRegister] = useState<CashRegister | null>(null);
+  const [recentSales, setRecentSales] = useState<RecentSale[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [reversingId, setReversingId] = useState<string | null>(null);
+
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -98,12 +111,61 @@ export default function PdvPage() {
   }, []);
 
   async function loadInitialData() {
-    const [{ data: prods }, { data: reg }] = await Promise.all([
+    const [{ data: prods }, { data: reg }, { data: sales }] = await Promise.all([
       supabase.from('products').select('*, product_variants(*)').order('name'),
       supabase.from('cash_registers').select('*').eq('status', 'open').maybeSingle(),
+      supabase
+        .from('sales')
+        .select('id, created_at, total, payment_method')
+        .order('created_at', { ascending: false })
+        .limit(15),
     ]);
     if (prods) setProducts(prods as Product[]);
     setRegister((reg as CashRegister | null) ?? null);
+    setRecentSales((sales as RecentSale[]) ?? []);
+  }
+
+  async function handleReverseSale(sale: RecentSale) {
+    const ok = confirm(
+      `Estornar venda #${sale.id.slice(0, 8)} (${formatBRL(
+        Number(sale.total)
+      )})?\n\nAs peças voltarão para o estoque e o valor será removido do financeiro e do caixa.`
+    );
+    if (!ok) return;
+
+    setReversingId(sale.id);
+    const { error } = await supabase.rpc('estornar_venda_pdv', {
+      p_sale_id: sale.id,
+    });
+    setReversingId(null);
+
+    if (error) {
+      alert('Erro ao estornar venda: ' + error.message);
+      return;
+    }
+
+    await loadInitialData();
+  }
+
+  async function handleReverseAllRecent() {
+    if (recentSales.length === 0) return;
+    const ok = confirm(
+      `Deseja estornar TODAS as ${recentSales.length} venda(s) listadas?\n\nTodas as peças voltarão para o estoque e os lançamentos serão apagados.`
+    );
+    if (!ok) return;
+
+    setReversingId('ALL');
+    for (const sale of recentSales) {
+      const { error } = await supabase.rpc('estornar_venda_pdv', {
+        p_sale_id: sale.id,
+      });
+      if (error) {
+        alert(`Erro ao estornar #${sale.id.slice(0, 8)}: ${error.message}`);
+        break;
+      }
+    }
+    setReversingId(null);
+    await loadInitialData();
   }
 
   async function handleOpenRegister() {
@@ -387,31 +449,45 @@ export default function PdvPage() {
             </div>
           </div>
 
-          {!register ? (
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                step="0.01"
-                value={openingInput}
-                onChange={(e) => setOpeningInput(e.target.value)}
-                placeholder="Fundo de troco"
-                className="w-32 px-3 py-2 text-sm border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
-              />
-              <button
-                onClick={handleOpenRegister}
-                className="px-4 py-2 bg-stone-900 text-white text-sm font-medium rounded-xl hover:bg-stone-800 transition"
-              >
-                Abrir Caixa
-              </button>
-            </div>
-          ) : (
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={handleCloseRegister}
-              className="px-4 py-2 border border-rose-200 text-rose-700 bg-rose-50/50 text-sm font-medium rounded-xl hover:bg-rose-100 transition"
+              type="button"
+              onClick={() => {
+                loadInitialData();
+                setHistoryOpen(true);
+              }}
+              className="px-3.5 py-2 border border-stone-300 text-stone-700 bg-white text-sm font-medium rounded-xl hover:bg-stone-50 transition flex items-center gap-1.5"
             >
-              Fechar Caixa
+              <History className="w-4 h-4" />
+              <span>Vendas / Estornar ({recentSales.length})</span>
             </button>
-          )}
+
+            {!register ? (
+              <>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={openingInput}
+                  onChange={(e) => setOpeningInput(e.target.value)}
+                  placeholder="Fundo de troco"
+                  className="w-32 px-3 py-2 text-sm border border-stone-300 rounded-xl focus:outline-none focus:border-stone-900"
+                />
+                <button
+                  onClick={handleOpenRegister}
+                  className="px-4 py-2 bg-stone-900 text-white text-sm font-medium rounded-xl hover:bg-stone-800 transition"
+                >
+                  Abrir Caixa
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={handleCloseRegister}
+                className="px-4 py-2 border border-rose-200 text-rose-700 bg-rose-50/50 text-sm font-medium rounded-xl hover:bg-rose-100 transition"
+              >
+                Fechar Caixa
+              </button>
+            )}
+          </div>
         </div>
 
         {register && (
@@ -706,6 +782,83 @@ export default function PdvPage() {
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+        )}
+
+        {historyOpen && (
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-xl">
+              <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+                <div>
+                  <h3 className="font-semibold text-stone-900">Vendas Recentes &amp; Estorno</h3>
+                  <p className="text-xs text-stone-500">
+                    Desfaz simulações ou vendas e devolve as peças ao estoque
+                  </p>
+                </div>
+                <button
+                  onClick={() => setHistoryOpen(false)}
+                  className="p-1 text-stone-400 hover:text-stone-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {recentSales.length === 0 ? (
+                <p className="text-sm text-stone-400 text-center py-8">
+                  Nenhuma venda registrada no momento.
+                </p>
+              ) : (
+                <>
+                  <div className="divide-y divide-stone-100 max-h-80 overflow-y-auto">
+                    {recentSales.map((sale) => (
+                      <div
+                        key={sale.id}
+                        className="py-3 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <p className="font-semibold text-stone-900">
+                            Venda #{sale.id.slice(0, 8)} • {formatBRL(Number(sale.total))}
+                          </p>
+                          <p className="text-stone-500">
+                            {new Date(sale.created_at).toLocaleString('pt-BR')} •{' '}
+                            {sale.payment_method}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={reversingId !== null}
+                          onClick={() => handleReverseSale(sale)}
+                          className="px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 font-medium hover:bg-rose-100 disabled:opacity-40 flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          {reversingId === sale.id ? 'Estornando...' : 'Estornar'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="pt-3 border-t border-stone-100 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={reversingId !== null}
+                      onClick={handleReverseAllRecent}
+                      className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-medium hover:bg-rose-700 disabled:opacity-40 flex items-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {reversingId === 'ALL' ? 'Resetando...' : 'Resetar Todas Listadas'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setHistoryOpen(false)}
+                      className="px-4 py-2 rounded-xl bg-stone-100 text-stone-700 text-xs font-medium hover:bg-stone-200"
+                    >
+                      Fechar
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}
