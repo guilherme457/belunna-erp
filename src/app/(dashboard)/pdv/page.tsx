@@ -16,6 +16,7 @@ import {
   MessageCircle,
   RotateCcw,
   History,
+  Split,
 } from 'lucide-react';
 
 interface Variant {
@@ -61,6 +62,11 @@ interface RecentSale {
   payment_method: string;
 }
 
+interface PaymentSplitLine {
+  method: string;
+  amount: number;
+}
+
 interface ReceiptData {
   id: string;
   date: string;
@@ -70,12 +76,15 @@ interface ReceiptData {
   subtotal: number;
   discount: number;
   total: number;
-  paymentMethod: string;
+  paymentSummary: string;
+  payments: PaymentSplitLine[];
   received: number;
   change: number;
 }
 
 type ReceiptFormat = '80mm' | '58mm' | 'a4';
+
+const PAYMENT_METHODS = ['PIX', 'Crédito', 'Débito', 'Dinheiro'];
 
 export default function PdvPage() {
   const supabase = createClient();
@@ -94,7 +103,14 @@ export default function PdvPage() {
   const [customerPhone, setCustomerPhone] = useState('');
   const [discountType, setDiscountType] = useState<'R$' | '%'>('R$');
   const [discountValue, setDiscountValue] = useState<string>('');
+
+  // Pagamento 1 + Pagamento 2 (opcional)
   const [paymentMethod, setPaymentMethod] = useState('PIX');
+  const [splitPayment, setSplitPayment] = useState(false);
+  const [amount1Input, setAmount1Input] = useState<string>('');
+  const [paymentMethod2, setPaymentMethod2] = useState('Dinheiro');
+  const [amount2Input, setAmount2Input] = useState<string>('');
+
   const [amountReceived, setAmountReceived] = useState<string>('');
   const [loading, setLoading] = useState(false);
 
@@ -272,13 +288,84 @@ export default function PdvPage() {
       ? Math.min(subtotal, (subtotal * rawDisc) / 100)
       : Math.min(subtotal, rawDisc);
   const total = Math.max(0, subtotal - discountAmount);
+
+  function handleToggleSplit() {
+    if (!splitPayment) {
+      const half = Number((total / 2).toFixed(2));
+      const rest = Number(Math.max(0, total - half).toFixed(2));
+      setAmount1Input(total > 0 ? half.toFixed(2) : '');
+      setAmount2Input(total > 0 ? rest.toFixed(2) : '');
+      const nextMethod = paymentMethod === 'Dinheiro' ? 'PIX' : 'Dinheiro';
+      setPaymentMethod2(nextMethod);
+      setSplitPayment(true);
+    } else {
+      setSplitPayment(false);
+      setAmount1Input('');
+      setAmount2Input('');
+    }
+  }
+
+  function handleAmount1Change(valStr: string) {
+    setAmount1Input(valStr);
+    const parsed1 = parseFloat(valStr);
+    if (!isNaN(parsed1)) {
+      const rest = Math.max(0, Number((total - parsed1).toFixed(2)));
+      setAmount2Input(rest.toFixed(2));
+    } else {
+      setAmount2Input('');
+    }
+  }
+
+  function handleAmount2Change(valStr: string) {
+    setAmount2Input(valStr);
+    const parsed2 = parseFloat(valStr);
+    if (!isNaN(parsed2)) {
+      const rest = Math.max(0, Number((total - parsed2).toFixed(2)));
+      setAmount1Input(rest.toFixed(2));
+    }
+  }
+
+  const amount1Num = splitPayment ? Math.max(0, parseFloat(amount1Input) || 0) : total;
+  const amount2Num = splitPayment ? Math.max(0, parseFloat(amount2Input) || 0) : 0;
+  const splitSum = Number((amount1Num + amount2Num).toFixed(2));
+  const splitDiff = Number((total - splitSum).toFixed(2));
+
+  const hasCash =
+    paymentMethod === 'Dinheiro' || (splitPayment && paymentMethod2 === 'Dinheiro');
+  const cashDue = !splitPayment
+    ? paymentMethod === 'Dinheiro'
+      ? total
+      : 0
+    : (paymentMethod === 'Dinheiro' ? amount1Num : 0) +
+      (paymentMethod2 === 'Dinheiro' ? amount2Num : 0);
+
   const receivedNum = parseFloat(amountReceived) || 0;
-  const changeAmount = paymentMethod === 'Dinheiro' ? Math.max(0, receivedNum - total) : 0;
+  const changeAmount = hasCash && receivedNum > 0 ? Math.max(0, receivedNum - cashDue) : 0;
 
   async function handleFinishSale() {
     if (!register || cart.length === 0) return;
-    if (paymentMethod === 'Dinheiro' && receivedNum < total) {
-      alert('Valor recebido em dinheiro é menor que o total da venda.');
+
+    if (splitPayment) {
+      if (Math.abs(splitDiff) > 0.01) {
+        alert(
+          `A soma das duas formas (${formatBRL(splitSum)}) precisa ser igual ao total (${formatBRL(
+            total
+          )}). Diferença: ${formatBRL(splitDiff)}.`
+        );
+        return;
+      }
+      if (paymentMethod === paymentMethod2) {
+        alert('Escolha duas formas de pagamento diferentes para dividir a venda.');
+        return;
+      }
+    }
+
+    if (hasCash && receivedNum > 0 && receivedNum < cashDue) {
+      alert(
+        `Valor recebido em dinheiro (${formatBRL(receivedNum)}) é menor que a parte em dinheiro (${formatBRL(
+          cashDue
+        )}).`
+      );
       return;
     }
 
@@ -290,13 +377,26 @@ export default function PdvPage() {
       cost: c.cost,
     }));
 
+    const paymentsList: PaymentSplitLine[] = splitPayment
+      ? [
+          ...(amount1Num > 0 ? [{ method: paymentMethod, amount: amount1Num }] : []),
+          ...(amount2Num > 0 ? [{ method: paymentMethod2, amount: amount2Num }] : []),
+        ]
+      : [{ method: paymentMethod, amount: total }];
+
+    const paymentSummary = splitPayment
+      ? paymentsList.map((p) => `${p.method} ${formatBRL(p.amount)}`).join(' + ')
+      : paymentMethod;
+
     const { data: saleId, error } = await supabase.rpc('finalizar_venda_pdv', {
       p_register_id: register.id,
       p_subtotal: subtotal,
       p_discount: discountAmount,
       p_total: total,
-      p_payment_method: paymentMethod,
-      p_amount_received: paymentMethod === 'Dinheiro' ? receivedNum : total,
+      p_payment_method: paymentSummary,
+      p_payment_method_2: splitPayment ? paymentMethod2 : null,
+      p_amount_2: splitPayment ? amount2Num : 0,
+      p_amount_received: hasCash && receivedNum > 0 ? receivedNum : total,
       p_change_amount: changeAmount,
       p_items: payloadItems,
     });
@@ -317,8 +417,9 @@ export default function PdvPage() {
       subtotal,
       discount: discountAmount,
       total,
-      paymentMethod,
-      received: paymentMethod === 'Dinheiro' ? receivedNum : total,
+      paymentSummary,
+      payments: paymentsList,
+      received: hasCash && receivedNum > 0 ? receivedNum : total,
       change: changeAmount,
     });
 
@@ -326,11 +427,22 @@ export default function PdvPage() {
     setCustomerName('');
     setCustomerPhone('');
     setDiscountValue('');
+    setSplitPayment(false);
+    setAmount1Input('');
+    setAmount2Input('');
     setAmountReceived('');
     loadInitialData();
   }
 
   function handleSendWhatsApp(data: ReceiptData) {
+    const paymentLines =
+      data.payments.length > 1
+        ? [
+            '*Pagamentos:*',
+            ...data.payments.map((p) => `• ${p.method}: ${formatBRL(p.amount)}`),
+          ]
+        : [`Pagamento: *${data.paymentSummary}*`];
+
     const lines = [
       '*BELUNNA — COMPROVANTE DE VENDA*',
       '_Documento não fiscal_',
@@ -349,7 +461,8 @@ export default function PdvPage() {
       ...(data.discount > 0
         ? [`Subtotal: ${formatBRL(data.subtotal)}`, `Desconto: -${formatBRL(data.discount)}`]
         : []),
-      `*Total: ${formatBRL(data.total)}* (${data.paymentMethod})`,
+      `*Total: ${formatBRL(data.total)}*`,
+      ...paymentLines,
       ...(data.change > 0 ? [`Troco: ${formatBRL(data.change)}`] : []),
       '',
       'Obrigada por escolher a Belunna! Trocas em até 7 dias com etiqueta fixada.',
@@ -683,32 +796,112 @@ export default function PdvPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5">
-                {['PIX', 'Crédito', 'Débito', 'Dinheiro'].map((method) => (
+              {/* Forma de pagamento principal */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-stone-600">
+                    {splitPayment ? '1ª Forma de Pagamento' : 'Forma de Pagamento'}
+                  </span>
                   <button
-                    key={method}
                     type="button"
-                    onClick={() => setPaymentMethod(method)}
-                    className={`py-2 text-xs font-medium rounded-xl border transition ${
-                      paymentMethod === method
-                        ? 'bg-stone-900 text-white border-stone-900'
-                        : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                    onClick={handleToggleSplit}
+                    className={`text-[11px] font-medium px-2.5 py-1 rounded-lg border flex items-center gap-1 transition ${
+                      splitPayment
+                        ? 'bg-amber-50 border-amber-300 text-amber-800'
+                        : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
                     }`}
                   >
-                    {method}
+                    <Split className="w-3 h-3" />
+                    {splitPayment ? 'Usar 1 forma' : 'Dividir em 2 formas'}
                   </button>
-                ))}
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  {PAYMENT_METHODS.map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => setPaymentMethod(method)}
+                      className={`py-2 text-xs font-medium rounded-xl border transition ${
+                        paymentMethod === method
+                          ? 'bg-stone-900 text-white border-stone-900'
+                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                      }`}
+                    >
+                      {method}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {paymentMethod === 'Dinheiro' && (
+              {/* Segunda forma de pagamento quando dividido */}
+              {splitPayment && (
+                <div className="bg-stone-50 border border-stone-200 rounded-xl p-3 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-stone-600">Valor na 1ª ({paymentMethod}):</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={amount1Input}
+                      onChange={(e) => handleAmount1Change(e.target.value)}
+                      placeholder="0,00"
+                      className="w-28 text-right border border-stone-300 rounded-lg px-2.5 py-1 bg-white font-medium"
+                    />
+                  </div>
+
+                  <div className="pt-1.5 border-t border-stone-200 space-y-1.5">
+                    <span className="text-stone-600 block">2ª Forma de Pagamento</span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {PAYMENT_METHODS.map((method) => (
+                        <button
+                          key={method}
+                          type="button"
+                          onClick={() => setPaymentMethod2(method)}
+                          className={`py-1.5 text-[11px] font-medium rounded-lg border transition ${
+                            paymentMethod2 === method
+                              ? 'bg-stone-800 text-white border-stone-800'
+                              : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                          }`}
+                        >
+                          {method}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-stone-600">Valor na 2ª ({paymentMethod2}):</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={amount2Input}
+                      onChange={(e) => handleAmount2Change(e.target.value)}
+                      placeholder="0,00"
+                      className="w-28 text-right border border-stone-300 rounded-lg px-2.5 py-1 bg-white font-medium"
+                    />
+                  </div>
+
+                  {Math.abs(splitDiff) > 0.01 && (
+                    <p className="text-[11px] text-rose-600 font-medium">
+                      Soma atual: {formatBRL(splitSum)} (faltam/excedem {formatBRL(splitDiff)})
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {hasCash && (
                 <div className="flex items-center justify-between bg-stone-50 p-2.5 rounded-xl text-xs">
-                  <span className="text-stone-600">Valor Recebido (R$):</span>
+                  <span className="text-stone-600">
+                    Recebido em Dinheiro (devido: {formatBRL(cashDue)}):
+                  </span>
                   <input
                     type="number"
                     step="0.01"
                     value={amountReceived}
                     onChange={(e) => setAmountReceived(e.target.value)}
-                    placeholder={total.toFixed(2)}
+                    placeholder={cashDue.toFixed(2)}
                     className="w-28 text-right border border-stone-300 rounded-lg px-2 py-1 bg-white"
                   />
                 </div>
@@ -725,7 +918,7 @@ export default function PdvPage() {
                     <span>- {formatBRL(discountAmount)}</span>
                   </div>
                 )}
-                {paymentMethod === 'Dinheiro' && receivedNum > 0 && (
+                {hasCash && receivedNum > 0 && (
                   <div className="flex justify-between text-stone-600 text-xs">
                     <span>Troco</span>
                     <span>{formatBRL(changeAmount)}</span>
@@ -951,9 +1144,24 @@ export default function PdvPage() {
                   </div>
                 )}
                 <div className="flex justify-between text-sm font-bold text-stone-900 pt-1 border-t border-stone-100">
-                  <span>Total ({receiptData.paymentMethod})</span>
+                  <span>Total</span>
                   <span>{formatBRL(receiptData.total)}</span>
                 </div>
+                {receiptData.payments.length > 1 ? (
+                  <div className="pt-1 space-y-0.5 text-[11px] text-stone-600">
+                    {receiptData.payments.map((p, i) => (
+                      <div key={i} className="flex justify-between">
+                        <span>{p.method}</span>
+                        <span>{formatBRL(p.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex justify-between text-[11px] text-stone-600 pt-0.5">
+                    <span>Pagamento</span>
+                    <span>{receiptData.paymentSummary}</span>
+                  </div>
+                )}
                 {receiptData.change > 0 && (
                   <div className="flex justify-between text-stone-500">
                     <span>Troco</span>
